@@ -1,0 +1,1 @@
+Estimado cliente de ACME,\n\nGracias por confiar en nosotros.\n\nSaludos,\nACME Corp\n
