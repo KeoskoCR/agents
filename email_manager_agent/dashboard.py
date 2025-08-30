@@ -2,7 +2,7 @@ import requests
 from fastapi import FastAPI, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from email_manager_agent.state_store import list_by_state, update_state
-from email_manager_agent.tools import send_if_approved
+from email_manager_agent.tools import send_if_approved, basic_tracking
 import time
 import json
 
@@ -38,7 +38,7 @@ async def home():
 
     html += "<h2>Drafts enviados</h2><ul>"
     for d in drafts_sent:
-        html += f"<li>{d['subject']} - {d['to_email']} (ID: {d['draft_id']})</li>"
+        html += f"<li>{d['subject']} - {d['to_email']} (ID: {d['draft_id']}) <a href='/tracking/{d['draft_id']}' target='_blank'>📊 Tracking</a></li>"
     html += "</ul>"
 
     return html
@@ -87,6 +87,34 @@ async def approve(draft_id: str = Form(...)):
 async def send(draft_id: str):
     result = send_if_approved(draft_id)
     return RedirectResponse("/", status_code=303)
+
+@app.get("/tracking/{draft_id}", response_class=HTMLResponse)
+async def get_tracking_html(draft_id: str):
+    """Endpoint de tracking que devuelve HTML formateado"""
+    tracking = basic_tracking(draft_id)
+    
+    if "error" in tracking:
+        html = f"""
+        <div style="padding: 20px; border: 1px solid #ff6b6b; background: #ffe6e6; border-radius: 5px;">
+            <h3>Error en Tracking</h3>
+            <p><strong>Draft ID:</strong> {draft_id}</p>
+            <p><strong>Error:</strong> {tracking['error']}</p>
+        </div>
+        """
+    else:
+        status_color = "green" if tracking.get("status") == "delivered" else "orange"
+        html = f"""
+        <div style="padding: 20px; border: 1px solid #{status_color}; background: #f0f8f0; border-radius: 5px;">
+            <h3>Estado de Delivery</h3>
+            <p><strong>Draft ID:</strong> {draft_id}</p>
+            <p><strong>Status:</strong> <span style="color: {status_color};">{tracking.get('status', 'unknown')}</span></p>
+            <p><strong>Message ID:</strong> {tracking.get('message_id', 'N/A')}</p>
+            <p><strong>SMTP Response:</strong> {tracking.get('smtp_response', 'N/A')}</p>
+        </div>
+        """
+    
+    return html
+
 
 def extract_final_text(response):
     if isinstance(response, str):

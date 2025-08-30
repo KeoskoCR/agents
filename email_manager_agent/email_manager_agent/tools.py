@@ -74,5 +74,93 @@ def send_if_approved(draft_id: str):
 def list_pending_approval():
     return list_by_state("sales_edited")
 
-def basic_tracking(draft_id: str):
-    return {"draft_id": draft_id, "status": "delivered"}
+def basic_tracking(draft_id: str) -> dict:
+    """Tracking usando búsqueda por asunto y destinatario"""
+    try:
+        draft = get_draft(draft_id)
+        if not draft:
+            return {"error": "Draft not found"}
+        
+        if draft[4] != "sent":
+            return {"error": "Draft not sent yet"}
+        
+        user_email = draft[2]  # to_email
+        subject = draft[1]     # subject
+        
+        service = gmail_service(user_email)
+        
+        # Busca mensajes enviados con el mismo asunto
+        # Usa comillas para buscar el asunto exacto
+        query = f'subject:"{subject}" is:sent newer_than:7d'
+        
+        print(f"Buscando con query: {query}")  # Debug
+        
+        messages = service.users().messages().list(
+            userId="me",
+            q=query,
+            maxResults=10
+        ).execute()
+        
+        print(f"Resultados de búsqueda: {messages}")  # Debug
+        
+        if not messages.get('messages'):
+            return {"status": "message_not_found", "query": query}
+        
+        # Obtiene el mensaje más reciente
+        message_id = messages['messages'][0]['id']
+        message = service.users().messages().get(
+            userId="me",
+            id=message_id,
+            format="metadata",
+            metadataHeaders=["Subject", "To", "Date", "X-SMTP-Response"]
+        ).execute()
+        
+        #print(f"Detalles del mensaje: {message}")  # Debug
+        
+        # Extrae headers útiles
+        headers = message.get('payload', {}).get('headers', [])
+        subject_found = next((h['value'] for h in headers if h['name'] == 'Subject'), '')
+        to_email_found = next((h['value'] for h in headers if h['name'] == 'To'), '')
+        
+        print(f"=== DEBUG COMPARACIÓN ===")
+        print(f"Subject esperado: '{subject}' (longitud: {len(subject)})")
+        print(f"Subject encontrado: '{subject_found}' (longitud: {len(subject_found)})")
+        print(f"¿Son iguales?: {subject == subject_found}")
+        print(f"Representación bytes esperado: {repr(subject)}")
+        print(f"Representación bytes encontrado: {repr(subject_found)}")
+        print(f"ASCII esperado: {[ord(c) for c in subject]}")
+        print(f"ASCII encontrado: {[ord(c) for c in subject_found]}")
+        print(f"=========================")
+
+        # Comparación robusta (ignora espacios al inicio y final)
+        subject_clean = subject.strip()
+        subject_found_clean = subject_found.strip()
+        # Verifica si es el mensaje correcto
+        if subject_found_clean == subject_clean:
+            print("Mensaje correcto")
+            # Busca headers de delivery
+            smtp_response = next((h['value'] for h in headers if h['name'] == 'X-SMTP-Response'), None)
+            
+            # Determina el estado basado en headers de delivery
+            if smtp_response and "250" in smtp_response:
+                status = "delivered"
+            elif smtp_response and "5" in smtp_response[:1]:
+                status = "failed"
+            else:
+                status = "sent"
+            
+            return {
+                "draft_id": draft_id,
+                "message_id": message_id,
+                "status": status,
+                "subject": subject_found,
+                "to_email": to_email_found,
+                "smtp_response": smtp_response,
+                "timestamp": message.get('internalDate')
+            }
+        else:
+            print("Mensaje incorrecto")
+            return {"status": "message_mismatch", "expected_subject": subject, "found_subject": subject_found}
+        
+    except Exception as e:
+        return {"error": f"Tracking failed: {str(e)}"}
